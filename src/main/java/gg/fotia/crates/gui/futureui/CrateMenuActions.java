@@ -28,6 +28,12 @@ final class CrateMenuActions {
                 if (id.equals("history")) owner.showHistory(p, s);
                 else {
                     if (id.equals("preview") && (s.crate == null || !s.crate.isPreviewEnabled() || !p.hasPermission("fotiacrates.preview"))) return denied();
+                    if (id.equals("preview") && s.crate.getOpenPrices().isPaid()) {
+                        owner.dismiss(p, s);
+                        owner.closeScreen(p);
+                        owner.plugin.getGuiManager().openPreview(p, s.crate);
+                        return ok();
+                    }
                     if (id.equals("results") && s.results.isEmpty()) return denied();
                     s.view = id; s.page = 0; s.loading = false; s.historyRevision++;
                 }
@@ -43,7 +49,19 @@ final class CrateMenuActions {
             }
             case "draw" -> {
                 if (!open.hasPermission(p) || s.crate == null || !owner.data.canDraw(p, s)) return denied();
+                if (owner.plugin.getCrateManager().getCrate(s.crate.getId()) != s.crate) {
+                    owner.dismiss(p, s);
+                    owner.closeScreen(p);
+                    owner.plugin.getLanguageManager().send(p, "payment-menu-changed");
+                    return ok();
+                }
                 int amount = id.equals("single") ? 1 : Math.max(1, Math.min(s.amount, owner.data.maxAmount(p, s)));
+                if (s.crate.getOpenPrices().isPaid()) {
+                    owner.dismiss(p, s);
+                    owner.closeScreen(p);
+                    open.execute(p, new String[]{s.crate.getId(), Integer.toString(amount)});
+                    return ok();
+                }
                 s.busy = true; s.feedback = "preparing"; s.results = java.util.List.of();
                 open.execute(p, new String[]{s.crate.getId(), Integer.toString(amount)});
                 owner.watchCompletion(p, s);

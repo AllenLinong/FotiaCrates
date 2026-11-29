@@ -312,7 +312,7 @@ public class CrateManager {
                 winSound, winVolume, winPitch,
                 pityEnabled, pityTiers, resetPityOnEarlyQualifyingReward,
                 multiOpenEnabled, multiOpenMax, multiOpenAnimationEnabled,
-                uniqueDrawSettings, permission,
+                uniqueDrawSettings, permission, CrateOpenPrices.read(config),
                 plugin.getConfigManager().getRarityIds());
     }
 
@@ -1450,6 +1450,9 @@ public class CrateManager {
         try {
             YamlConfiguration config = new YamlConfiguration();
             config.set("name", name);
+            config.set("open-cost.money", 0);
+            config.set("open-cost.points", 0);
+            config.set("open-cost.key-fallback", true);
             config.set("block.material", "CHEST");
             config.set("block.item.name", "<!i><gold>" + name);
             config.set("block.item.lore", List.of("<!i><gray>放置此方块创建宝箱"));

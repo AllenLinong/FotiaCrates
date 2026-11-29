@@ -23,28 +23,32 @@ public final class MultiOpenService {
     }
 
     public void open(Player player, Crate crate, int amount, Location crateLocation, Runnable onComplete) {
-        List<CrateOpenService.OpenAttempt> openAttempts = prepareRewards(player, crate, amount);
+        open(player, crate, amount, crateLocation, null, () -> {}, onComplete);
+    }
+
+    public void open(Player player, Crate crate, int amount, Location source, CrateOpenPrices.Price price,
+                     Runnable onCommitted, Runnable onComplete) {
+        var quote = price == null ? null : CratePayment.quote(plugin, player, price, amount,
+                plugin.getKeyManager().getTotalKeysForCrate(player, crate.getId()));
+        openConfirmed(player, crate, amount, source, quote, onCommitted, onComplete);
+    }
+
+    public void openConfirmed(Player player, Crate crate, int amount, Location source, CratePayment.Quote quote,
+                              Runnable onCommitted, Runnable onComplete) {
+        var price = quote == null ? null : quote.price();
+        List<CrateOpenService.OpenAttempt> openAttempts = prepareRewards(player, crate, amount, price);
         if (openAttempts.isEmpty()) {
             onComplete.run();
             return;
         }
 
-        // 校验通过后才播放开箱演出，避免首抽即失败时误导玩家；部分成功时告知实际抽数
-        plugin.getLanguageManager().send(player, "multi-open-start",
-                LanguageManager.placeholders("amount", String.valueOf(openAttempts.size())));
-        if (openAttempts.size() < amount) {
-            plugin.getLanguageManager().send(player, "multi-open-partial",
-                    LanguageManager.placeholders(
-                            "actual", String.valueOf(openAttempts.size()),
-                            "requested", String.valueOf(amount)));
-        }
-
+        Location crateLocation = source != null ? source : plugin.getParticleManager().resolveCrateLocation(player, crate);
         List<RewardResult> rewardResults = openAttempts.stream()
                 .map(CrateOpenService.OpenAttempt::rewardResult)
                 .toList();
 
         UUID playerUuid = player.getUniqueId();
-        String playerName = player.getName();
+        String playerName = gg.fotia.basictool.bridge.PaperNickBridge.name("FotiaCrates", player);
         Runnable finish = () -> crateOpenService.deliverRewardsSafely(playerUuid, playerName, crate,
                 rewardResults, crateLocation, () -> {
                     Player current = plugin.getServer().getPlayer(playerUuid);
@@ -59,15 +63,27 @@ public final class MultiOpenService {
                 });
 
         // 合并提交：回滚时数据快照取首抽（整批开始前），物理钥匙退还取全批消耗并集
-        crateOpenService.commitOpen(player, CrateOpenService.OpenAttempt.mergeForCommit(openAttempts), () -> {
-            plugin.getCratePresentationManager().play(playerUuid, crate,
-                    rewardResults.stream().map(RewardResult::getDisplayReward).toList(), crateLocation,
-                    false, MultiOpenAnimationPolicy.shouldPlayAnimation(
-                            crate.isMultiOpenAnimationEnabled(), rewardResults.size()), finish);
+        crateOpenService.commitOpen(player, CrateOpenService.OpenAttempt.mergeForCommit(openAttempts), quote, () -> {
+            try {
+                onCommitted.run();
+                if (amount > 1) {
+                    plugin.getLanguageManager().send(player, "multi-open-start",
+                            LanguageManager.placeholders("amount", String.valueOf(rewardResults.size())));
+                    if (rewardResults.size() < amount) {
+                        plugin.getLanguageManager().send(player, "multi-open-partial", LanguageManager.placeholders(
+                                "actual", String.valueOf(rewardResults.size()), "requested", String.valueOf(amount)));
+                    }
+                }
+            } finally {
+                plugin.getCratePresentationManager().play(playerUuid, crate,
+                        rewardResults.stream().map(RewardResult::getDisplayReward).toList(), crateLocation,
+                        price != null && source != null, amount == 1 || MultiOpenAnimationPolicy.shouldPlayAnimation(
+                                crate.isMultiOpenAnimationEnabled(), rewardResults.size()), finish);
+            }
         }, onComplete);
     }
 
-    private List<CrateOpenService.OpenAttempt> prepareRewards(Player player, Crate crate, int amount) {
+    private List<CrateOpenService.OpenAttempt> prepareRewards(Player player, Crate crate, int amount, CrateOpenPrices.Price price) {
         List<CrateOpenService.OpenAttempt> openAttempts = new ArrayList<>();
         if (!plugin.getAsyncPlayerDataManager().isReady(player.getUniqueId())) {
             crateOpenService.sendOpenFailure(player, crate, CrateOpenService.OpenFailureReason.PLAYER_DATA_PENDING);
@@ -77,7 +93,7 @@ public final class MultiOpenService {
         MultiOpenPermissionContext permissionContext = crateOpenService.createSelectionContext(player, crate);
         for (int index = 0; index < amount; index++) {
             CrateOpenService.OpenAttempt openAttempt = crateOpenService.prepareOpen(
-                    player, crate, permissionContext, batchSnapshot);
+                    player, crate, permissionContext, batchSnapshot, price);
             if (!openAttempt.isSuccess()) {
                 if (openAttempts.isEmpty()) {
                     crateOpenService.sendOpenFailure(player, crate, openAttempt.failureReason());

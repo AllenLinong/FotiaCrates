@@ -14,6 +14,7 @@ softdepend:
   - ItemsAdder
   - FotiaTranslator
   - Vault
+  - PlayerPoints
   - PlaceholderAPI
   - ModelEngine
   - BetterModel

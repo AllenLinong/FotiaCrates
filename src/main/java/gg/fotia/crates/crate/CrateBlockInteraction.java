@@ -39,11 +39,6 @@ public final class CrateBlockInteraction {
         }
 
         if (action == Action.RIGHT_CLICK_BLOCK) {
-            if (player.isSneaking()) {
-                handleShiftRightOpen(player, crate, location);
-                return;
-            }
-
             if (!crateOpenService.hasOpenPermission(player, crate)) {
                 plugin.getLanguageManager().send(player, "no-permission");
                 return;
@@ -54,7 +49,15 @@ public final class CrateBlockInteraction {
                 return;
             }
 
-            // 无钥匙的情况由 prepareOpen 统一返回 NO_KEY 并提示，不再预检（省一次背包扫描）
+            if (crate.getOpenPrices().isPaid()) {
+                int draws = player.isSneaking() && crate.isMultiOpenEnabled() ? crate.getMultiOpenMax() : 1;
+                plugin.getGuiManager().openPaidDraw(player, crate, draws, location, 0);
+                return;
+            }
+            if (player.isSneaking()) {
+                handleShiftRightOpen(player, crate, location);
+                return;
+            }
             openCrate(player, crate, location);
             return;
         }
@@ -95,9 +98,10 @@ public final class CrateBlockInteraction {
                 return;
             }
 
+            String publicName = gg.fotia.basictool.bridge.PaperNickBridge.name("FotiaCrates", player);
             crateOpenService.commitOpen(player, openAttempt, () -> {
                 RewardResult result = openAttempt.rewardResult();
-                Runnable delivery = () -> crateOpenService.deliverRewardSafely(playerUuid, player.getName(), crate,
+                Runnable delivery = () -> crateOpenService.deliverRewardSafely(playerUuid, publicName, crate,
                         result, crateLocation, () -> plugin.getOpenSessionManager().finish(playerUuid));
                 plugin.getCratePresentationManager().play(playerUuid, crate, java.util.List.of(result.getDisplayReward()),
                         crateLocation, true, true, delivery);
@@ -110,16 +114,6 @@ public final class CrateBlockInteraction {
     }
 
     private void handleShiftRightOpen(Player player, Crate crate, Location location) {
-        if (!crateOpenService.hasOpenPermission(player, crate)) {
-            plugin.getLanguageManager().send(player, "no-permission");
-            return;
-        }
-
-        if (!plugin.getAsyncPlayerDataManager().isReady(player.getUniqueId())) {
-            plugin.getLanguageManager().send(player, "player-data-loading");
-            return;
-        }
-
         int amount = 1;
         if (crate.isMultiOpenEnabled()) {
             amount = crate.getMultiOpenMax();

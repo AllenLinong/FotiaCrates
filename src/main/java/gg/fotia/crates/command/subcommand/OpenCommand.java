@@ -72,6 +72,10 @@ public class OpenCommand extends AbstractSubCommand {
             }
         }
 
+        if (crate.getOpenPrices().isPaid()) {
+            plugin.getGuiManager().openPaidDraw(player, crate, amount, null, 0);
+            return;
+        }
         int keys = plugin.getKeyManager().getTotalKeysForCrate(player, crateId);
         if (keys < amount) {
             crateOpenService.sendMissingKeys(player, crate, amount);
@@ -98,10 +102,11 @@ public class OpenCommand extends AbstractSubCommand {
             return;
         }
 
+        String publicName = gg.fotia.basictool.bridge.PaperNickBridge.name("FotiaCrates", player);
         crateOpenService.commitOpen(player, openAttempt, () -> {
             RewardResult result = openAttempt.rewardResult();
             Location location = plugin.getParticleManager().resolveCrateLocation(player, crate);
-            Runnable delivery = () -> crateOpenService.deliverRewardSafely(playerUuid, player.getName(), crate,
+            Runnable delivery = () -> crateOpenService.deliverRewardSafely(playerUuid, publicName, crate,
                     result, location, () -> plugin.getOpenSessionManager().finish(playerUuid));
             plugin.getCratePresentationManager().play(playerUuid, crate, List.of(result.getDisplayReward()),
                     location, false, true, delivery);

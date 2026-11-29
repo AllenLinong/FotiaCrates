@@ -24,6 +24,7 @@ import gg.fotia.crates.util.ItemBuilder;
 import gg.fotia.crates.util.MessageUtil;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
@@ -81,7 +82,7 @@ public class GuiManager {
             if (!(player.getOpenInventory().getTopInventory().getHolder() instanceof CrateGuiHolder holder)) return;
             // 编辑输入与抽奖动画保留会话，避免刷新丢失尚未保存的内容。
             switch (holder.getGuiType()) {
-                case PREVIEW -> openPreview(player, holder.getCrate(), holder.getCurrentPage());
+                case PREVIEW -> openRewardPage(player, holder, holder.getCurrentPage());
                 case ADMIN -> openAdminGui(player);
                 case ADMIN_KEYS -> openKeysGui(player);
                 default -> { }
@@ -103,33 +104,56 @@ public class GuiManager {
         if (!crate.isPreviewEnabled()) {
             return;
         }
-        if (futureMenus.preview(player, crate, page)) return;
+        if (crate.getOpenPrices().isPaid()) {
+            openPaidDraw(player, crate, 1, null, page);
+        } else if (!futureMenus.preview(player, crate, page)) {
+            renderRewardMenu(player, crate, page, null);
+        }
+    }
 
-        GuiConfig config = configManager.getGuiConfig("preview");
+    public void openPaidDraw(Player player, Crate crate, int draws, Location source, int page) {
+        if (plugin.getOpenSessionManager().isActive(player.getUniqueId())) return;
+        int count = Math.max(1, Math.min(draws, PaidDrawMenu.maximum(crate)));
+        renderRewardMenu(player, crate, page, PaidDrawMenu.create(plugin, player, crate, count, source));
+    }
+
+    public void openRewardPage(Player player, CrateGuiHolder holder, int page) {
+        PaidDrawMenu paid = PaidDrawMenu.from(holder);
+        if (paid == null) openPreview(player, holder.getCrate(), page);
+        else openPaidDraw(player, holder.getCrate(), paid.draws(), paid.source(), page);
+    }
+
+    private void renderRewardMenu(Player player, Crate crate, int page, PaidDrawMenu paid) {
+        GuiConfig config = configManager.getGuiConfig(paid == null ? "preview" : PaidDrawMenu.CONFIG);
         if (config == null) {
             plugin.getLogger().warning("Preview GUI config not found!");
             return;
         }
 
         List<Integer> contentSlots = config.getContentSlots();
-        List<Reward> rewards = RewardPreviewSorter.sort(
-                crate.getRewards(), crate.getPreviewSortMode());
+        boolean showRewards = paid == null || (crate.isPreviewEnabled() && player.hasPermission("fotiacrates.preview"));
+        List<Reward> rewards = showRewards ? RewardPreviewSorter.sort(crate.getRewards(), crate.getPreviewSortMode()) : List.of();
         Set<String> collectedRewardIds = crate.isUniqueDrawEnabled()
                 ? plugin.getAsyncPlayerDataManager().getCollectedRewardIds(
                         player.getUniqueId(), crate.getId())
                 : Set.of();
         int itemsPerPage = contentSlots.size();
-        int totalPages = (int) Math.ceil((double) rewards.size() / itemsPerPage);
-        if (totalPages == 0) totalPages = 1;
+        int totalPages = itemsPerPage == 0 ? 1 : Math.max(1, (int) Math.ceil((double) rewards.size() / itemsPerPage));
         page = Math.max(0, Math.min(page, totalPages - 1));
         GuiPaginationState paginationState = new GuiPaginationState(page, totalPages);
 
-        String title = config.getTitle()
+        String menuTitle = paid == null ? config.getTitle()
+                : config.getTitle().replace("{draw-title}", plugin.getLanguageManager().getRawMessage(player, "draw-title"));
+        String title = menuTitle
                 .replace("{crate}", MessageUtil.stripColor(crate.getName()))
                 .replace("{page}", String.valueOf(page + 1))
                 .replace("{total_pages}", String.valueOf(totalPages));
 
         CrateGuiHolder holder = new CrateGuiHolder(GuiType.PREVIEW, crate);
+        if (paid != null) {
+            holder.setData(PaidDrawMenu.CONFIG, paid);
+            holder.setData("paid_layout", config);
+        }
         holder.setCurrentPage(page);
         holder.setData("total_pages", totalPages);
         holder.setData("pagination_state", paginationState);
@@ -149,26 +173,28 @@ public class GuiManager {
         placeholders.put("{reward_count}", String.valueOf(rewards.size()));
         placeholders.put("{page}", String.valueOf(page + 1));
         placeholders.put("{total_pages}", String.valueOf(totalPages));
-        int keys = plugin.getKeyManager().getTotalKeysForCrate(player, crate.getId());
-        int multiOpenAmount = MultiOpenAmount.forPreviewRightClick(
-                crate.isMultiOpenEnabled(),
-                crate.getMultiOpenMax(),
-                keys
-        );
-        placeholders.put("{keys}", String.valueOf(keys));
+        if (paid == null) {
+            int keys = plugin.getKeyManager().getTotalKeysForCrate(player, crate.getId());
+            int multiOpenAmount = MultiOpenAmount.forPreviewRightClick(crate.isMultiOpenEnabled(), crate.getMultiOpenMax(), keys);
+            placeholders.put("{keys}", String.valueOf(keys));
+            placeholders.put("{multi_open_amount}", String.valueOf(multiOpenAmount));
+            placeholders.put("{multi_open_hint}", config.getPreviewMultiOpenHint().render(multiOpenAmount));
+        } else {
+            paid.placeholders(placeholders, player, crate, plugin.getLanguageManager());
+        }
         placeholders.put("{multi_open_enabled}", crate.isMultiOpenEnabled() ? "是" : "否");
         placeholders.put("{multi_open_max}", String.valueOf(crate.getMultiOpenMax()));
         placeholders.put("{unique_draw_enabled}", yesNo(crate.isUniqueDrawEnabled()));
         placeholders.put("{unique_preview_replace}", yesNo(crate.isReplaceObtainedInPreview()));
-        placeholders.put("{multi_open_amount}", String.valueOf(multiOpenAmount));
         placeholders.put("{collected_count}", String.valueOf(collectedRewardIds.size()));
         placeholders.put("{remaining_count}", String.valueOf(Math.max(
                 0, rewards.size() - collectedRewardIds.size())));
-        placeholders.put("{multi_open_hint}",
-                config.getPreviewMultiOpenHint().render(multiOpenAmount));
         renderer.placeFixedItemsWithPlaceholders(inventory, config, player, crate, placeholders, paginationState);
+        if (paid != null) paid.hideUnused(inventory, config, crate);
 
         // 放置奖励图标（分页）
+        GuiConfig preview = paid == null ? config : configManager.getGuiConfig("preview");
+        RewardPreviewDisplayConfig rewardDisplay = (preview == null ? config : preview).getRewardPreviewDisplay();
         int startIndex = page * itemsPerPage;
         int endIndex = Math.min(startIndex + itemsPerPage, rewards.size());
         int slotIndex = 0;
@@ -183,7 +209,7 @@ public class GuiManager {
                     player, reward,
                     rewards,
                     crate.getPreviewChanceDisplayMode(),
-                    config.getRewardPreviewDisplay(),
+                    rewardDisplay,
                     obtained ? crate.getObtainedRewardIcon() : null
             );
             inventory.setItem(slot, rewardItem);

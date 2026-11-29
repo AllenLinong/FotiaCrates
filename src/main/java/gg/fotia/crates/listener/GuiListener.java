@@ -16,6 +16,7 @@ import gg.fotia.crates.gui.GuiItem;
 import gg.fotia.crates.gui.GuiPaginationState;
 import gg.fotia.crates.gui.GuiType;
 import gg.fotia.crates.gui.HistoryReturnContext;
+import gg.fotia.crates.gui.PaidDrawMenu;
 import gg.fotia.crates.gui.RewardEditContext;
 import gg.fotia.crates.lang.LanguageManager;
 import gg.fotia.crates.particle.CrateParticleEffect;
@@ -121,10 +122,14 @@ public class GuiListener implements Listener {
     private void handlePreviewClick(InventoryClickEvent event, Player player, CrateGuiHolder holder) {
         int slot = event.getSlot();
 
-        GuiConfig config = plugin.getGuiManager().getConfigManager().getGuiConfig("preview");
+        PaidDrawMenu paid = PaidDrawMenu.from(holder);
+        GuiConfig config = paid == null ? plugin.getGuiManager().getConfigManager().getGuiConfig("preview")
+                : holder.getData("paid_layout");
         if (config != null) {
             GuiItem guiItem = config.getItem(slot);
             if (guiItem != null && guiItem.getAction() != null) {
+                if (paid != null && paid.click(plugin, player, holder, guiItem.getAction().toLowerCase(Locale.ROOT),
+                        event.getClick(), crateOpenService, multiOpenService)) return;
                 if ("open_crate".equalsIgnoreCase(guiItem.getAction())) {
                     handlePreviewOpenClick(event, player, holder.getCrate());
                     return;
@@ -2006,7 +2011,7 @@ public class GuiListener implements Listener {
                             page,
                             historyReturnContext(holder));
                 } else if (holder.getGuiType() == GuiType.PREVIEW && holder.getCrate() != null) {
-                    plugin.getGuiManager().openPreview(player, holder.getCrate(), page);
+                    plugin.getGuiManager().openRewardPage(player, holder, page);
                 }
             }
             case "next_page" -> {
@@ -2021,7 +2026,7 @@ public class GuiListener implements Listener {
                 } else if (holder.getGuiType() == GuiType.PREVIEW && holder.getCrate() != null) {
                     int totalPages = holder.getData("total_pages") != null ? (int) holder.getData("total_pages") : 1;
                     if (page < totalPages) {
-                        plugin.getGuiManager().openPreview(player, holder.getCrate(), page);
+                        plugin.getGuiManager().openRewardPage(player, holder, page);
                     }
                 }
             }
@@ -2089,10 +2094,11 @@ public class GuiListener implements Listener {
             return;
         }
 
+        String publicName = gg.fotia.basictool.bridge.PaperNickBridge.name("FotiaCrates", player);
         crateOpenService.commitOpen(player, openAttempt, () -> {
             RewardResult result = openAttempt.rewardResult();
             Location location = plugin.getParticleManager().resolveCrateLocation(player, crate);
-            Runnable delivery = () -> crateOpenService.deliverRewardSafely(playerUuid, player.getName(), crate,
+            Runnable delivery = () -> crateOpenService.deliverRewardSafely(playerUuid, publicName, crate,
                     result, location, () -> plugin.getOpenSessionManager().finish(playerUuid));
             plugin.getCratePresentationManager().play(playerUuid, crate, List.of(result.getDisplayReward()),
                     location, false, true, delivery);

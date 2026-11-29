@@ -40,15 +40,14 @@ public class CrateOpenService {
     }
 
     public OpenAttempt prepareOpen(Player player, Crate crate) {
-        return prepareOpen(player, crate, createSelectionContext(player, crate));
-    }
-
-    OpenAttempt prepareOpen(Player player, Crate crate, MultiOpenPermissionContext permissionContext) {
-        return prepareOpen(player, crate, permissionContext, null);
+        return prepareOpen(player, crate, createSelectionContext(player, crate), null, null);
     }
 
     OpenAttempt prepareOpen(Player player, Crate crate, MultiOpenPermissionContext permissionContext,
-                            PlayerDataCache.Snapshot batchSnapshot) {
+                            PlayerDataCache.Snapshot batchSnapshot, CrateOpenPrices.Price price) {
+        if (plugin.getCrateManager().getCrate(crate.getId()) != crate || !crate.getOpenPrices().accepts(price)) {
+            return OpenAttempt.failure(OpenFailureReason.MENU_CHANGED);
+        }
         if (!plugin.getAsyncPlayerDataManager().isReady(player.getUniqueId())) {
             return OpenAttempt.failure(OpenFailureReason.PLAYER_DATA_PENDING);
         }
@@ -64,10 +63,11 @@ public class CrateOpenService {
             return OpenAttempt.failure(OpenFailureReason.NO_AVAILABLE_REWARD);
         }
 
-        KeyManager.ConsumedKey consumedKey = plugin.getKeyManager()
-                .consumeKeyForCrateDetailed(player, crate.getId(), KeyType.ALL);
-        if (consumedKey == null) {
-            return OpenAttempt.failure(OpenFailureReason.NO_KEY);
+        List<String> physicalKeys = List.of();
+        if (price == null) {
+            KeyManager.ConsumedKey key = plugin.getKeyManager().consumeKeyForCrateDetailed(player, crate.getId(), KeyType.ALL);
+            if (key == null) return OpenAttempt.failure(OpenFailureReason.NO_KEY);
+            if (key.physical()) physicalKeys = List.of(key.keyId());
         }
 
         if (crate.isUniqueDrawEnabled()) {
@@ -78,8 +78,7 @@ public class CrateOpenService {
             );
         }
         updatePityCounter(player, crate, resolvedReward);
-        return OpenAttempt.success(resolvedReward.rewardResult(), previousData,
-                consumedKey.physical() ? List.of(consumedKey.keyId()) : List.of(), crate.getId());
+        return OpenAttempt.success(resolvedReward.rewardResult(), previousData, physicalKeys, crate.getId(), price);
     }
 
     MultiOpenPermissionContext createSelectionContext(Player player, Crate crate) {
@@ -94,16 +93,20 @@ public class CrateOpenService {
     }
 
     public void commitOpen(Player player, OpenAttempt openAttempt, Runnable onSuccess, Runnable onFailure) {
+        commitOpen(player, openAttempt, null, onSuccess, onFailure);
+    }
+
+    void commitOpen(Player player, OpenAttempt openAttempt, CratePayment.Quote confirmed,
+                    Runnable onSuccess, Runnable onFailure) {
         if (!openAttempt.isSuccess()) {
             onFailure.run();
             return;
         }
 
-        Runnable rollback = () -> {
+        List<String> physicalKeys = new ArrayList<>(openAttempt.consumedPhysicalKeyIds());
+        Runnable restore = () -> {
             plugin.getAsyncPlayerDataManager().restore(player.getUniqueId(), openAttempt.previousData());
-            refundPhysicalKeys(player, openAttempt.consumedPhysicalKeyIds());
-            plugin.getLanguageManager().send(player, "player-data-save-failed");
-            onFailure.run();
+            refundPhysicalKeys(player, physicalKeys);
         };
         var journal = plugin.getRewardSettlementCoordinator().journal();
         final List<OpenRewardJournal.Entry> entries;
@@ -111,11 +114,64 @@ public class CrateOpenService {
             entries = journal.snapshot(player.getUniqueId(), openAttempt.crateId(), openAttempt.rewardsToCommit());
         } catch (RuntimeException exception) {
             plugin.getLogger().severe("Could not snapshot crate rewards: " + exception.getMessage());
-            rollback.run();
+            restore.run();
+            plugin.getLanguageManager().send(player, "player-data-save-failed");
+            onFailure.run();
+            return;
+        }
+
+        var price = openAttempt.price();
+        int awarded = entries.size();
+        if (price != null && confirmed == null) {
+            int keys = plugin.getKeyManager().getTotalKeysForCrate(player, openAttempt.crateId());
+            confirmed = CratePayment.quote(plugin, player, price, awarded, keys);
+        }
+        if (confirmed != null && confirmed.failure() != null) {
+            restore.run();
+            confirmed.sendFailure(plugin, player);
+            onFailure.run();
+            return;
+        }
+        // 唯一抽取等规则可能提前结束连抽，只对实际发出的奖励按货币优先结算。
+        int paidDraws = confirmed == null ? 0 : Math.min(awarded, confirmed.paidDraws());
+        int keyDraws = confirmed == null ? 0 : awarded - paidDraws;
+        CratePayment.Debit debit = paidDraws == 0 ? null : CratePayment.withdraw(plugin, player, price, paidDraws);
+        if (debit != null && debit.failure() != null) {
+            restore.run();
+            confirmed.sendFailure(plugin, player, debit.failure(), paidDraws);
+            onFailure.run();
+            return;
+        }
+        Runnable refund = () -> {
+            restore.run();
+            if (debit != null) debit.refund(plugin, player.getUniqueId(), price, paidDraws);
+        };
+        if (!takeFallbackKeys(player, openAttempt.crateId(), keyDraws, physicalKeys)) {
+            refund.run();
+            plugin.getLanguageManager().send(player, "payment-quote-changed");
+            onFailure.run();
             return;
         }
         plugin.getAsyncPlayerDataManager().commitNow(player.getUniqueId(),
-                connection -> journal.insert(connection, entries), onSuccess, rollback);
+                connection -> journal.insert(connection, entries), onSuccess, () -> {
+                    refund.run();
+                    plugin.getLanguageManager().send(player, "player-data-save-failed");
+                    onFailure.run();
+                });
+    }
+
+    private boolean takeFallbackKeys(Player player, String crateId, int count, List<String> physicalKeys) {
+        try {
+            for (int i = 0; i < count; i++) {
+                var key = plugin.getKeyManager().consumeKeyForCrateDetailed(player, crateId, KeyType.ALL);
+                if (key == null) return false;
+                if (key.physical()) physicalKeys.add(key.keyId());
+            }
+            return true;
+        } catch (RuntimeException exception) {
+            plugin.getLogger().log(java.util.logging.Level.WARNING, "Could not take keys for crate " + crateId, exception);
+            return false;
+        }
     }
 
     private void refundPhysicalKeys(Player player, List<String> keyIds) {
@@ -147,16 +203,20 @@ public class CrateOpenService {
     }
 
     public void sendOpenFailure(Player player, Crate crate, OpenFailureReason reason) {
+        if (reason == OpenFailureReason.MENU_CHANGED) {
+            plugin.getLanguageManager().send(player, "payment-menu-changed");
+            return;
+        }
         if (reason == OpenFailureReason.PLAYER_DATA_PENDING) {
             plugin.getLanguageManager().send(player, "player-data-loading");
             return;
         }
         if (reason == OpenFailureReason.REWARD_ITEM_UNAVAILABLE) {
-            plugin.getLanguageManager().send(player, "reward-item-unavailable");
+            plugin.getLanguageManager().send(player, crate.getOpenPrices().isPaid() ? "payment-reward-unavailable" : "reward-item-unavailable");
             return;
         }
         if (reason == OpenFailureReason.NO_AVAILABLE_REWARD) {
-            plugin.getLanguageManager().send(player, "no-available-reward");
+            plugin.getLanguageManager().send(player, crate.getOpenPrices().isPaid() ? "payment-no-reward" : "no-available-reward");
             return;
         }
 
@@ -217,13 +277,7 @@ public class CrateOpenService {
         }
 
         if (displayReward.shouldBroadcast() && plugin.getConfigManager().isBroadcastRareRewards()) {
-            var message = plugin.getLanguageManager().getMessage(player, "broadcast-rare",
-                    LanguageManager.placeholders(
-                            "player", gg.fotia.basictool.bridge.PaperNickBridge.name("FotiaCrates", player),
-                            "crate", crate.getName(),
-                            "reward", displayReward.getDisplayName()
-                    ));
-            plugin.getServer().broadcast(message);
+            RareRewardBroadcast.send(plugin, player.getUniqueId(), player.getName(), crate.getName(), displayReward.getDisplayName());
         }
 
         plugin.getHistoryManager().addHistory(
@@ -292,14 +346,12 @@ public class CrateOpenService {
     }
 
     private void recordDeferredReward(UUID playerUuid, String playerName, Crate crate, RewardResult result) {
-        playerName = gg.fotia.basictool.bridge.PaperNickBridge.name("FotiaCrates", playerUuid, playerName);
+        String publicName = gg.fotia.basictool.bridge.PaperNickBridge.name("FotiaCrates", playerUuid, playerName);
         Reward reward = result.getDisplayReward();
-        plugin.getHistoryManager().addHistory(playerUuid, playerName, crate.getId(),
+        plugin.getHistoryManager().addHistory(playerUuid, publicName, crate.getId(),
                 reward.getId(), reward.getDisplayName());
         if (plugin.isEnabled() && reward.shouldBroadcast() && plugin.getConfigManager().isBroadcastRareRewards()) {
-            plugin.getServer().broadcast(plugin.getLanguageManager().getMessage("broadcast-rare",
-                    LanguageManager.placeholders("player", playerName, "crate", crate.getName(),
-                            "reward", reward.getDisplayName())));
+            RareRewardBroadcast.send(plugin, playerUuid, playerName, crate.getName(), reward.getDisplayName());
         }
     }
 
@@ -379,6 +431,7 @@ public class CrateOpenService {
 
     public enum OpenFailureReason {
         NO_KEY,
+        MENU_CHANGED,
         NO_AVAILABLE_REWARD,
         REWARD_ITEM_UNAVAILABLE,
         PLAYER_DATA_PENDING
@@ -386,15 +439,25 @@ public class CrateOpenService {
 
     public record OpenAttempt(RewardResult rewardResult, OpenFailureReason failureReason,
                               PlayerDataCache.Snapshot previousData, List<String> consumedPhysicalKeyIds,
-                              String crateId, List<RewardResult> rewardsToCommit) {
+                              String crateId, List<RewardResult> rewardsToCommit, CrateOpenPrices.Price price) {
+
+        public OpenAttempt(RewardResult rewardResult, OpenFailureReason failureReason, PlayerDataCache.Snapshot previousData,
+                           List<String> consumedPhysicalKeyIds, String crateId, List<RewardResult> rewardsToCommit) {
+            this(rewardResult, failureReason, previousData, consumedPhysicalKeyIds, crateId, rewardsToCommit, null);
+        }
 
         public static OpenAttempt success(RewardResult rewardResult, PlayerDataCache.Snapshot previousData,
                                           List<String> consumedPhysicalKeyIds, String crateId) {
-            return new OpenAttempt(rewardResult, null, previousData, consumedPhysicalKeyIds, crateId, List.of(rewardResult));
+            return success(rewardResult, previousData, consumedPhysicalKeyIds, crateId, null);
+        }
+
+        public static OpenAttempt success(RewardResult rewardResult, PlayerDataCache.Snapshot previousData,
+                                          List<String> consumedPhysicalKeyIds, String crateId, CrateOpenPrices.Price price) {
+            return new OpenAttempt(rewardResult, null, previousData, consumedPhysicalKeyIds, crateId, List.of(rewardResult), price);
         }
 
         public static OpenAttempt failure(OpenFailureReason failureReason) {
-            return new OpenAttempt(null, failureReason, null, List.of(), null, List.of());
+            return new OpenAttempt(null, failureReason, null, List.of(), null, List.of(), null);
         }
 
         /**
@@ -407,7 +470,7 @@ public class CrateOpenService {
                 mergedKeys.addAll(attempt.consumedPhysicalKeyIds());
             }
             return new OpenAttempt(first.rewardResult(), null, first.previousData(), mergedKeys, first.crateId(),
-                    attempts.stream().flatMap(attempt -> attempt.rewardsToCommit().stream()).toList());
+                    attempts.stream().flatMap(attempt -> attempt.rewardsToCommit().stream()).toList(), first.price());
         }
 
         public boolean isSuccess() {

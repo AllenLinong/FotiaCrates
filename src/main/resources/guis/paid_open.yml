@@ -1,0 +1,59 @@
+# 金币和点券抽奖菜单。只显示本宝箱已启用的支付按钮。
+# {money_payment} 和 {points_payment} 显示对应方式实际使用的货币和钥匙。
+# C 使用预览菜单的奖励说明格式；关闭宝箱预览时仍然可以付费抽奖。
+title: '<!i><dark_gray>{crate} · {draw-title} ({page}/{total_pages})'
+layout:
+  - '#########'
+  - '#CCCCCCC#'
+  - '#CCCCCCC#'
+  - '#CCCCCCC#'
+  - '#CCCCCCC#'
+  - '<##MTP##>'
+icons:
+  '#':
+    display:
+      material: gray_stained_glass_pane
+      name: ' '
+  'C':
+    content: true
+  'M':
+    display:
+      material: gold_ingot
+      name: '<!i><gold>{draw-money}'
+      lore:
+        - '<!i><gray>{draw-count}: <white>{draws}'
+        - '<!i><gray>{draw-unit}: <gold>{money_unit} {currency-money}'
+        - '<!i><gray>{draw-total}: <gold>{money_payment}'
+    action: pay_money
+  'P':
+    display:
+      material: emerald
+      name: '<!i><green>{draw-points}'
+      lore:
+        - '<!i><gray>{draw-count}: <white>{draws}'
+        - '<!i><gray>{draw-unit}: <green>{points_unit} {currency-points}'
+        - '<!i><gray>{draw-total}: <green>{points_payment}'
+    action: pay_points
+  'T':
+    display:
+      material: repeater
+      name: '<!i><yellow>{draw-switch}'
+      lore:
+        - '<!i><gray>{draw-next}: <white>{next_draws}'
+    action: switch_draws
+  '<':
+    display:
+      material: arrow
+      name: '<!i><yellow>{draw-prev-page}'
+      unavailable:
+        material: gray_stained_glass_pane
+        name: ' '
+    action: prev_page
+  '>':
+    display:
+      material: arrow
+      name: '<!i><yellow>{draw-next-page}'
+      unavailable:
+        material: gray_stained_glass_pane
+        name: ' '
+    action: next_page

@@ -7,6 +7,16 @@ name: "<!i><green>普通宝箱"
 # 示例: "vip.crate.common" 或留空
 permission: ""
 
+# 每次抽奖的价格。金币接入 Vault 经济，点券接入 PlayerPoints（整数）。
+# 例如 money: 100、points: 5，玩家可以任选一种支付。设为 0 关闭对应货币，两项都为 0 时使用钥匙。
+# 付费宝箱右键打开抽奖菜单，点击选定的货币按钮后才扣费。
+open-cost:
+  money: 0
+  points: 0
+  # 优先使用玩家选中的货币。余额不够整抽的次数，每次用一把绑定本宝箱的钥匙补足。
+  # 设为 false 时只允许使用已启用的货币付费。
+  key-fallback: true
+
 # 物理抽奖箱方块设置
 block:
   material: CHEST

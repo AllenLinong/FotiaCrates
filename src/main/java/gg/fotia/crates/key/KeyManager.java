@@ -330,11 +330,17 @@ public class KeyManager {
      * 获取玩家可以打开指定宝箱的钥匙总数
      */
     public int getTotalKeysForCrate(Player player, String crateId) {
-        int total = 0;
+        Set<String> eligible = new HashSet<>();
+        long total = 0;
         for (Key key : getKeysForCrate(crateId)) {
-            total += getTotalKeys(player, key.getId());
+            eligible.add(key.getId());
+            total += getVirtualKeys(player.getUniqueId(), key.getId());
         }
-        return total;
+        if (eligible.isEmpty()) return 0;
+        for (ItemStack item : player.getInventory().getContents()) {
+            if (item != null && eligible.contains(readKeyId(item))) total += item.getAmount();
+        }
+        return (int) Math.min(total, Integer.MAX_VALUE);
     }
 
     /**

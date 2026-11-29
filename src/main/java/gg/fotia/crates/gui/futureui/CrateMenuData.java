@@ -21,11 +21,12 @@ final class CrateMenuData {
     CrateMenuData(FotiaCrates plugin, CrateMenuSettings settings) { this.plugin = plugin; this.settings = settings; opening = new CrateOpenService(plugin); }
     int keys(Player p, CrateMenuSession s) { return s.crate == null ? 0 : plugin.getKeyManager().getTotalKeysForCrate(p, s.crate.getId()); }
     int maxAmount(Player p, CrateMenuSession s) {
-        return Math.max(1, Math.min(keys(p, s), s.crate != null && s.crate.isMultiOpenEnabled() ? s.crate.getMultiOpenMax() : 1));
+        int maximum = s.crate != null && s.crate.isMultiOpenEnabled() ? s.crate.getMultiOpenMax() : 1;
+        return s.crate != null && s.crate.getOpenPrices().isPaid() ? maximum : Math.max(1, Math.min(keys(p, s), maximum));
     }
     boolean canDraw(Player p, CrateMenuSession s) {
         return s.crate != null && p.hasPermission("fotiacrates.use") && opening.hasOpenPermission(p, s.crate)
-                && plugin.getAsyncPlayerDataManager().isReady(p.getUniqueId()) && keys(p, s) > 0;
+                && plugin.getAsyncPlayerDataManager().isReady(p.getUniqueId()) && (s.crate.getOpenPrices().isPaid() || keys(p, s) > 0);
     }
     int count(CrateMenuSession s) {
         return switch (s.view) { case "history" -> s.history.size(); case "results" -> s.results.size(); default -> s.crate == null ? 0 : s.crate.getRewards().size(); };

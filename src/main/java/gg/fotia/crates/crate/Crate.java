@@ -19,6 +19,7 @@ import java.util.concurrent.ThreadLocalRandom;
 public class Crate {
 
     private final String id;
+    private final CrateOpenPrices openPrices;
     private final String name;
     private final Material blockMaterial;
     private final ItemStack blockItemTemplate;
@@ -90,6 +91,30 @@ public class Crate {
     }
 
     public Crate(String id, String name, Material blockMaterial, ItemStack blockItemTemplate,
+                 String blockItemName, List<String> blockItemLore, String modelProvider, boolean modelEngineEnabled,
+                 String modelEngineId, String modelEngineIdleAnimation, String modelEngineOpenAnimation,
+                 int modelEngineOpenDelay, int modelEngineViewRange, double physicalAnimationHeight,
+                 double hologramHeight, List<String> hologramLines, List<Reward> rewards, boolean previewEnabled,
+                 PreviewChanceDisplayMode previewChanceDisplayMode, PreviewSortMode previewSortMode, String previewTitle,
+                 boolean animationEnabled, AnimationType animationType, String animationTemplate, int animationDuration,
+                 String animationTitle, boolean physicalAnimationEnabled, boolean particlesEnabled, Particle particleType,
+                 int particleCount, Map<ParticleStage, CrateParticleEffect> particleEffects, Sound spinSound,
+                 float spinVolume, float spinPitch, Sound winSound, float winVolume, float winPitch,
+                 boolean pityEnabled, List<PityTier> pityTiers, boolean resetPityOnEarlyQualifyingReward,
+                 boolean multiOpenEnabled, int multiOpenMax, boolean multiOpenAnimationEnabled,
+                 UniqueDrawSettings uniqueDrawSettings, String permission, List<String> rarityOrder) {
+        this(id, name, blockMaterial, blockItemTemplate, blockItemName, blockItemLore, modelProvider,
+                modelEngineEnabled, modelEngineId, modelEngineIdleAnimation, modelEngineOpenAnimation,
+                modelEngineOpenDelay, modelEngineViewRange, physicalAnimationHeight, hologramHeight,
+                hologramLines, rewards, previewEnabled, previewChanceDisplayMode, previewSortMode, previewTitle,
+                animationEnabled, animationType, animationTemplate, animationDuration, animationTitle,
+                physicalAnimationEnabled, particlesEnabled, particleType, particleCount, particleEffects,
+                spinSound, spinVolume, spinPitch, winSound, winVolume, winPitch, pityEnabled, pityTiers,
+                resetPityOnEarlyQualifyingReward, multiOpenEnabled, multiOpenMax, multiOpenAnimationEnabled,
+                uniqueDrawSettings, permission, CrateOpenPrices.KEYS_ONLY, rarityOrder);
+    }
+
+    Crate(String id, String name, Material blockMaterial, ItemStack blockItemTemplate,
                  String blockItemName, List<String> blockItemLore,
                  String modelProvider, boolean modelEngineEnabled, String modelEngineId,
                  String modelEngineIdleAnimation, String modelEngineOpenAnimation,
@@ -107,9 +132,10 @@ public class Crate {
                  Sound winSound, float winVolume, float winPitch,
                  boolean pityEnabled, List<PityTier> pityTiers, boolean resetPityOnEarlyQualifyingReward,
                  boolean multiOpenEnabled, int multiOpenMax, boolean multiOpenAnimationEnabled,
-                 UniqueDrawSettings uniqueDrawSettings, String permission,
+                 UniqueDrawSettings uniqueDrawSettings, String permission, CrateOpenPrices openPrices,
                  List<String> rarityOrder) {
         this.id = id;
+        this.openPrices = openPrices;
         this.name = name;
         this.blockMaterial = blockMaterial;
         this.blockItemTemplate = CrateBlockItemTemplate.copyForStorage(blockItemTemplate);
@@ -553,6 +579,7 @@ public class Crate {
     }
 
     public String getId() { return id; }
+    public CrateOpenPrices getOpenPrices() { return openPrices; }
     public String getName() { return name; }
     public Material getBlockMaterial() { return blockMaterial; }
     public ItemStack getBlockItemTemplate() { return CrateBlockItemTemplate.copyForStorage(blockItemTemplate); }

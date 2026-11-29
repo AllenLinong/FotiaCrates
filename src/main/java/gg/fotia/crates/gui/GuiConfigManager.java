@@ -26,6 +26,7 @@ public class GuiConfigManager {
 
     private static final List<String> DEFAULT_GUI_FILES = List.of(
             "preview.yml",
+            "paid_open.yml",
             "multi_open_result.yml",
             "animation.yml",
             "history.yml",
@@ -1002,6 +1003,9 @@ public class GuiConfigManager {
      */
     private GuiConfig loadGuiConfig(String id, File file) {
         YamlConfiguration config = YamlConfiguration.loadConfiguration(file);
+        if (id.equals(PaidDrawMenu.CONFIG) && PaidDrawDisplay.upgradeLegacyTotals(config)) {
+            saveMigratedGui(file, config, id);
+        }
 
         String title = config.getString("title", "<!i><dark_gray>GUI");
 

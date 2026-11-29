@@ -202,10 +202,15 @@ public class LanguageManager {
      * 获取消息（带前缀和占位符）
      */
     public Component getMessage(Player player, String key, Map<String, String> placeholders) {
-        String langCode = getPlayerLanguage(player);
+        return gg.fotia.basictool.bridge.PaperNickBridge.redact("FotiaCrates", getDisplayMessage(player, key, placeholders));
+    }
+
+    /** 参数已为该观看者解析，直接保留奖励名、箱子名和颜色。 */
+    public Component getDisplayMessage(Player player, String key, Map<String, String> placeholders) {
+        String langCode = player == null ? defaultLanguage : getPlayerLanguage(player);
         String message = resolveLanguageValue(langCode, "messages." + key, key);
         String langPrefix = resolveLanguageValue(langCode, "prefix", prefix);
-        return gg.fotia.basictool.bridge.PaperNickBridge.redact("FotiaCrates", MessageUtil.parse(langPrefix + message, placeholders));
+        return MessageUtil.parse(langPrefix + message, placeholders);
     }
 
     /**
